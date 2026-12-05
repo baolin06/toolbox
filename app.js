@@ -1023,6 +1023,397 @@ const TOOLS = [
       toast('已保存 ' + fmtBytes(outSize));
     };
   }
+},
+
+/* ---------- 16. 中英混排 ---------- */
+{
+  id: 'typeset', cat: '文本', name: '中英混排',
+  desc: '中文和英文、数字之间自动补空格，引号规范化，写文案用',
+  kw: '排版 中英文 空格 引号 全角 半角 文案 公众号 间隔',
+  html: `
+    <textarea data-k="in" rows="4" placeholder="粘贴混杂中英文的段落，如：用ChatGPT写一份2026年的计划"></textarea>
+    <div class="row tight">
+      <label><input type="checkbox" data-o="space" checked>中英文间加空格</label>
+      <label><input type="checkbox" data-o="quote" checked>引号规范化</label>
+      <label><input type="checkbox" data-o="full">全角转半角</label>
+    </div>
+    <textarea data-k="out" rows="4" readonly placeholder="排版结果"></textarea>
+    <div class="row tight">
+      <button class="btn mini" data-a="copy">复制结果</button>
+      <button class="btn mini" data-a="back">回填</button>
+      <span class="hint grow" data-k="h"></span>
+    </div>`,
+  init(el) {
+    const inp = $('[data-k="in"]', el), out = $('[data-k="out"]', el), h = $('[data-k="h"]', el);
+    const o = k => $('[data-o="' + k + '"]', el);
+    const HAN = '\u4e00-\u9fa5';
+    function run() {
+      let t = inp.value;
+      if (!t) { out.value = ''; h.textContent = ''; return; }
+      if (o('full').checked) {
+        t = t.replace(/[\uff01-\uff5e]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+      }
+      if (o('space').checked) {
+        const hz = new RegExp('([' + HAN + '])([A-Za-z0-9])', 'g');
+        const zh = new RegExp('([A-Za-z0-9])([' + HAN + '])', 'g');
+        t = t.replace(hz, '$1 $2').replace(zh, '$1 $2');
+        t = t.replace(/ {2,}/g, ' ');
+      }
+      if (o('quote').checked) {
+        let open = true;
+        t = t.replace(/"/g, () => { const r = open ? '“' : '”'; open = !open; return r; });
+      }
+      out.value = t;
+      h.textContent = '共 ' + (t.match(/[\u4e00-\u9fa5]/g) || []).length + ' 汉字 · ' + t.length + ' 字符';
+    }
+    el.addEventListener('input', run);
+    el.addEventListener('change', run);
+    $('[data-a="copy"]', el).onclick = () => copyText(out.value);
+    $('[data-a="back"]', el).onclick = () => { inp.value = out.value; run(); };
+    run();
+  }
+},
+
+/* ---------- 17. 文本对比 ---------- */
+{
+  id: 'diff', cat: '文本', name: '文本对比',
+  desc: '改稿前后逐行对比，改动的行一眼看出来',
+  kw: '对比 diff 差异 比较 改稿 版本 校对',
+  html: `
+    <textarea data-k="a" rows="3" placeholder="旧版本"></textarea>
+    <textarea data-k="b" rows="3" placeholder="新版本"></textarea>
+    <div class="row tight">
+      <button class="btn primary mini" data-a="run">对比</button>
+      <button class="btn mini" data-a="clear">清空</button>
+      <span class="hint grow" data-k="stat"></span>
+    </div>
+    <div class="diff" data-k="out"></div>`,
+  init(el) {
+    const A = $('[data-k="a"]', el), B = $('[data-k="b"]', el),
+      out = $('[data-k="out"]', el), stat = $('[data-k="stat"]', el);
+    function run() {
+      if (!A.value && !B.value) { out.innerHTML = ''; stat.textContent = ''; return; }
+      const a = A.value.split('\n'), b = B.value.split('\n');
+      const m = a.length, n = b.length;
+      if (m * n > 1000000) {
+        out.innerHTML = '<div class="same" style="padding:6px 10px">文本太长，请分段对比</div>';
+        return;
+      }
+      const dp = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1));
+      for (let i = m - 1; i >= 0; i--) {
+        for (let j = n - 1; j >= 0; j--) {
+          dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+      }
+      const rows = [];
+      let i = 0, j = 0, nAdd = 0, nDel = 0;
+      while (i < m && j < n) {
+        if (a[i] === b[j]) { rows.push(['same', a[i]]); i++; j++; }
+        else if (dp[i + 1][j] >= dp[i][j + 1]) { rows.push(['del', a[i]]); i++; nDel++; }
+        else { rows.push(['add', b[j]]); j++; nAdd++; }
+      }
+      while (i < m) { rows.push(['del', a[i++]]); nDel++; }
+      while (j < n) { rows.push(['add', b[j++]]); nAdd++; }
+      out.innerHTML = rows.map(r => {
+        const sign = r[0] === 'add' ? '+ ' : r[0] === 'del' ? '- ' : '  ';
+        return '<div class="' + r[0] + '">' + esc(sign + (r[1] === '' ? ' ' : r[1])) + '</div>';
+      }).join('');
+      stat.textContent = '+' + nAdd + ' 行 / -' + nDel + ' 行';
+    }
+    $('[data-a="run"]', el).onclick = run;
+    $('[data-a="clear"]', el).onclick = () => { A.value = ''; B.value = ''; run(); };
+    run();
+  }
+},
+
+/* ---------- 18. 金额大写 ---------- */
+{
+  id: 'rmb', cat: '计算', name: '金额大写',
+  desc: '数字转人民币中文大写，合同、报销、转账填单用',
+  kw: '金额 大写 人民币 财务 发票 合同 转账 报销 支票',
+  html: `
+    <input data-k="v" type="number" step="0.01" placeholder="输入金额，如 1234.56">
+    <div class="out money" data-k="out"></div>
+    <div class="row tight">
+      <button class="btn mini" data-a="copy">复制大写</button>
+      <span class="hint grow" data-k="h">支持到 9999 亿，精确到分</span>
+    </div>`,
+  init(el) {
+    const v = $('[data-k="v"]', el), out = $('[data-k="out"]', el), h = $('[data-k="h"]', el);
+    const D = '零壹贰叁肆伍陆柒捌玖';
+    const U = ['', '拾', '佰', '仟'];
+    const BIG = ['', '万', '亿'];
+    function four(n) {
+      let s = '', zero = false;
+      for (let i = 3; i >= 0; i--) {
+        const d = Math.floor(n / Math.pow(10, i)) % 10;
+        if (d === 0) zero = true;
+        else {
+          if (zero && s) s += '零';
+          s += D[d] + U[i];
+          zero = false;
+        }
+      }
+      return s;
+    }
+    function conv(x) {
+      const neg = x < 0;
+      x = Math.abs(x);
+      if (x >= 1e12) return '超出范围';
+      const cents = Math.round(x * 100);
+      let intPart = Math.floor(cents / 100);
+      const dec = cents % 100;
+      let intStr = '';
+      if (intPart === 0) intStr = '零';
+      else {
+        const groups = [];
+        while (intPart > 0) { groups.push(intPart % 10000); intPart = Math.floor(intPart / 10000); }
+        for (let i = groups.length - 1; i >= 0; i--) {
+          const g = groups[i];
+          if (g === 0) { if (intStr && !/零$/.test(intStr)) intStr += '零'; continue; }
+          if (intStr && g < 1000 && !/零$/.test(intStr)) intStr += '零';
+          intStr += four(g) + BIG[i];
+        }
+        intStr = intStr.replace(/零+$/, '');
+      }
+      let s = intStr + '元';
+      if (dec === 0) s += '整';
+      else {
+        const jiao = Math.floor(dec / 10), fen = dec % 10;
+        if (jiao) s += D[jiao] + '角';
+        else if (fen) s += '零';
+        if (fen) s += D[fen] + '分';
+        else s += '整';
+      }
+      return (neg ? '负' : '') + s;
+    }
+    function run() {
+      if (v.value === '') { out.textContent = ''; h.textContent = '支持到 9999 亿，精确到分'; return; }
+      const x = parseFloat(v.value);
+      if (!isFinite(x)) { out.textContent = ''; return; }
+      out.textContent = conv(x);
+      h.textContent = x === 0 ? '零元' : (x > 0 ? '' : '负数金额，已加“负”字');
+    }
+    v.addEventListener('input', run);
+    $('[data-a="copy"]', el).onclick = () => copyText(out.textContent);
+    run();
+  }
+},
+
+/* ---------- 19. 房贷计算 ---------- */
+{
+  id: 'loan', cat: '计算', name: '房贷计算',
+  desc: '等额本息 / 等额本金，月供、总利息一目了然',
+  kw: '房贷 贷款 月供 利息 等额本息 等额本金 还款 按揭',
+  html: `
+    <div class="row tight">
+      <input data-k="p" type="number" value="100" class="grow" placeholder="金额（万元）">
+      <input data-k="r" type="number" value="3.1" style="width:78px" placeholder="年利率%">
+      <input data-k="n" type="number" value="30" style="width:64px" placeholder="年限">
+    </div>
+    <select data-k="mode">
+      <option value="eq">等额本息 · 每月还款一样</option>
+      <option value="pr">等额本金 · 每月递减</option>
+    </select>
+    <div data-k="res"></div>
+    <div class="hint">输入：金额单位万元，利率填年化百分比（如 3.1）。未含浮动利率、提前还款、公积金组合贷</div>`,
+  init(el) {
+    const p = $('[data-k="p"]', el), r = $('[data-k="r"]', el), n = $('[data-k="n"]', el),
+      mode = $('[data-k="mode"]', el), res = $('[data-k="res"]', el);
+    const money = x => x.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const kv = (k, v, cls) => '<div class="kv"><span>' + k + '</span><span' + (cls ? ' style="color:var(--accent);font-weight:600"' : '') + '>' + v + '</span></div>';
+    function run() {
+      const P = parseFloat(p.value) * 10000;
+      const yr = parseFloat(r.value) / 100;
+      const years = parseFloat(n.value);
+      if (!isFinite(P) || !isFinite(yr) || !isFinite(years) || P <= 0 || years <= 0) {
+        res.innerHTML = '<div class="msg">填入金额、利率、年限后自动计算</div>';
+        return;
+      }
+      const months = Math.round(years * 12);
+      const mr = yr / 12;
+      if (mode.value === 'eq') {
+        const pay = mr === 0 ? P / months : P * mr * Math.pow(1 + mr, months) / (Math.pow(1 + mr, months) - 1);
+        const total = pay * months;
+        const interest = total - P;
+        res.innerHTML =
+          kv('每月月供', '¥ ' + money(pay) + ' 元', true) +
+          kv('还款总额', '¥ ' + money(total) + ' 元') +
+          kv('支付利息', '¥ ' + money(interest) + ' 元') +
+          kv('利息占比', (interest / total * 100).toFixed(1) + '%') +
+          kv('还款期数', months + ' 期');
+      } else {
+        const principal = P / months;
+        const first = principal + P * mr;
+        const last = principal + principal * mr;
+        const interest = mr === 0 ? 0 : P * mr * (months + 1) / 2;
+        const total = P + interest;
+        res.innerHTML =
+          kv('首月月供', '¥ ' + money(first) + ' 元', true) +
+          kv('每月递减', '¥ ' + money(principal * mr) + ' 元') +
+          kv('末月月供', '¥ ' + money(last) + ' 元') +
+          kv('还款总额', '¥ ' + money(total) + ' 元') +
+          kv('支付利息', '¥ ' + money(interest) + ' 元') +
+          kv('还款期数', months + ' 期');
+      }
+    }
+    el.addEventListener('input', run);
+    el.addEventListener('change', run);
+    run();
+  }
+},
+
+/* ---------- 20. 图片取色 ---------- */
+{
+  id: 'picker', cat: '图片', name: '图片取色',
+  desc: '从照片里提取主色调，做海报配色参考用',
+  kw: '取色 配色 主色 色板 图片 palette 设计',
+  html: `
+    <input data-k="file" type="file" accept="image/*">
+    <div class="row tight">
+      <input data-k="cnt" type="number" value="6" min="3" max="12" style="width:58px" title="提取数量">
+      <button class="btn primary mini" data-a="run" disabled>提取主色</button>
+      <span class="hint grow" data-k="msg"></span>
+    </div>
+    <div class="sw-grid" data-k="sw"></div>
+    <img data-k="prev" alt="" style="max-width:100%;border-radius:9px;display:none">`,
+  init(el) {
+    const file = $('[data-k="file"]', el), cnt = $('[data-k="cnt"]', el),
+      runBtn = $('[data-a="run"]', el), msg = $('[data-k="msg"]', el),
+      sw = $('[data-k="sw"]', el), prev = $('[data-k="prev"]', el);
+    let imgEl = null;
+    const hex = (r, g, b) => '#' + [r, g, b].map(x => Math.round(x).toString(16).padStart(2, '0')).join('');
+    file.onchange = () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      const fr = new FileReader();
+      fr.onload = () => {
+        const im = new Image();
+        im.onload = () => {
+          imgEl = im;
+          prev.src = fr.result;
+          prev.style.display = 'block';
+          runBtn.disabled = false;
+          msg.textContent = im.width + ' × ' + im.height;
+        };
+        im.onerror = () => { msg.textContent = '图片读取失败'; };
+        im.src = fr.result;
+      };
+      fr.readAsDataURL(f);
+    };
+    runBtn.onclick = () => {
+      if (!imgEl) return;
+      const want = Math.max(3, Math.min(12, +cnt.value || 6));
+      const cv = document.createElement('canvas');
+      const S = 140;
+      const scale = Math.min(1, S / Math.max(imgEl.width, imgEl.height));
+      cv.width = Math.max(1, Math.round(imgEl.width * scale));
+      cv.height = Math.max(1, Math.round(imgEl.height * scale));
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(imgEl, 0, 0, cv.width, cv.height);
+      let data;
+      try { data = ctx.getImageData(0, 0, cv.width, cv.height).data; }
+      catch (e) { msg.textContent = '这个浏览器不允许读取像素'; return; }
+      const buckets = new Map();
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 128) continue;
+        const r0 = data[i], g0 = data[i + 1], b0 = data[i + 2];
+        const key = ((r0 >> 4) << 8) | ((g0 >> 4) << 4) | (b0 >> 4);
+        const e = buckets.get(key);
+        if (e) { e.n++; e.r += r0; e.g += g0; e.b += b0; }
+        else buckets.set(key, { n: 1, r: r0, g: g0, b: b0 });
+      }
+      const list = Array.from(buckets.values())
+        .map(e => ({ n: e.n, r: e.r / e.n, g: e.g / e.n, b: e.b / e.n }))
+        .sort((a, b) => b.n - a.n);
+      const picked = [];
+      for (const c of list) {
+        if (picked.every(q => Math.hypot(q.r - c.r, q.g - c.g, q.b - c.b) > 34)) picked.push(c);
+        if (picked.length >= want) break;
+      }
+      const total = list.reduce((s, x) => s + x.n, 0) || 1;
+      sw.innerHTML = picked.map(c => {
+        const h = hex(c.r, c.g, c.b);
+        return '<div class="sw-item" data-h="' + h + '" title="点击复制 ' + h + '">' +
+          '<i style="background:' + h + '"></i><b>' + h + '</b></div>';
+      }).join('');
+      msg.textContent = '提取 ' + picked.length + ' 色 · 覆盖 ' +
+        (picked.reduce((s, x) => s + x.n, 0) / total * 100).toFixed(0) + '% 画面';
+    };
+    sw.addEventListener('click', e => {
+      const d = e.target.closest('[data-h]');
+      if (d) copyText(d.dataset.h);
+    });
+  }
+},
+
+/* ---------- 21. 随机分组 ---------- */
+{
+  id: 'shuffle', cat: '生成', name: '随机分组',
+  desc: '名单随机分组、抽人、排序，开会和活动用',
+  kw: '随机 分组 抽签 抽奖 点名 名单 打乱 排序',
+  html: `
+    <textarea data-k="list" rows="4" placeholder="每行一个名字，也支持逗号、顿号分隔"></textarea>
+    <div class="row tight">
+      <select data-k="mode" class="grow">
+        <option value="groups">分成 N 组</option>
+        <option value="size">每组 N 人</option>
+        <option value="pick">抽 N 个人</option>
+      </select>
+      <input data-k="num" type="number" value="4" min="1" style="width:58px">
+      <button class="btn primary mini" data-a="run">开始</button>
+    </div>
+    <div class="grp" data-k="out"></div>
+    <div class="row tight">
+      <button class="btn mini" data-a="copy">复制结果</button>
+      <button class="btn mini" data-a="again">再随机一次</button>
+      <span class="hint grow" data-k="h"></span>
+    </div>`,
+  init(el) {
+    const listEl = $('[data-k="list"]', el), mode = $('[data-k="mode"]', el),
+      num = $('[data-k="num"]', el), out = $('[data-k="out"]', el), h = $('[data-k="h"]', el);
+    let last = '';
+    function shuffle(a) {
+      const buf = new Uint32Array(1);
+      for (let i = a.length - 1; i > 0; i--) {
+        crypto.getRandomValues(buf);
+        const j = Math.floor(buf[0] / 4294967296 * (i + 1));
+        const t = a[i]; a[i] = a[j]; a[j] = t;
+      }
+      return a;
+    }
+    function run() {
+      const names = listEl.value.split(/[\n,，、;；]+/).map(s => s.trim()).filter(Boolean);
+      if (names.length < 2) { out.innerHTML = ''; h.textContent = '至少需要 2 个名字'; return; }
+      const k = Math.max(1, Math.round(+num.value || 1));
+      const pool = shuffle(names.slice());
+      const groups = [];
+      if (mode.value === 'groups') {
+        const g = Math.min(k, pool.length);
+        for (let i = 0; i < g; i++) groups.push([]);
+        pool.forEach((name, i) => groups[i % g].push(name));
+        h.textContent = pool.length + ' 人分成 ' + g + ' 组';
+      } else if (mode.value === 'size') {
+        const size = Math.min(k, pool.length);
+        for (let i = 0; i < pool.length; i += size) groups.push(pool.slice(i, i + size));
+        h.textContent = '每组 ' + size + ' 人，共 ' + groups.length + ' 组';
+      } else {
+        groups.push(pool.slice(0, Math.min(k, pool.length)));
+        h.textContent = '从 ' + pool.length + ' 人中抽出 ' + groups[0].length + ' 人';
+      }
+      out.innerHTML = groups.map((g, i) => {
+        const label = mode.value === 'pick' ? '抽中' : '第 ' + (i + 1) + ' 组';
+        return '<div><strong>' + label + '</strong>（' + g.length + ' 人）' + esc(g.join('、')) + '</div>';
+      }).join('');
+      last = groups.map((g, i) =>
+        (mode.value === 'pick' ? '抽中：' : '第 ' + (i + 1) + ' 组：') + g.join('、')).join('\n');
+    }
+    $('[data-a="run"]', el).onclick = run;
+    $('[data-a="again"]', el).onclick = run;
+    $('[data-a="copy"]', el).onclick = () => copyText(last);
+    el.addEventListener('change', () => { if (listEl.value.trim()) run(); });
+    run();
+  }
 }
 ];
 

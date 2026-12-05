@@ -260,3 +260,34 @@ mark{background:color-mix(in srgb, var(--accent) 35%, transparent); color:inheri
   .tools-bar{flex:1}
   .search{width:auto; flex:1; min-width:0}
 }
+
+/* ---------- 文本对比 ---------- */
+.diff{
+  background:var(--surface-2); border:1px solid var(--border); border-radius:9px;
+  padding:7px 0; max-height:250px; overflow:auto;
+  font-family:var(--mono); font-size:12px; line-height:1.7;
+}
+.diff div{padding:0 10px; white-space:pre-wrap; word-break:break-all; border-radius:3px}
+.diff .add{background:color-mix(in srgb, var(--accent) 18%, transparent)}
+.diff .del{background:color-mix(in srgb, var(--danger) 15%, transparent); text-decoration:line-through; text-decoration-color:color-mix(in srgb, var(--danger) 50%, transparent)}
+.diff .same{color:var(--muted)}
+
+/* ---------- 取色板 ---------- */
+.sw-grid{display:grid; grid-template-columns:repeat(6, 1fr); gap:7px}
+.sw-item{display:flex; flex-direction:column; gap:4px; cursor:pointer}
+.sw-item i{display:block; height:42px; border-radius:7px; border:1px solid var(--border)}
+.sw-item b{font-size:9.5px; font-family:var(--mono); text-align:center; color:var(--muted); font-weight:400}
+
+/* ---------- 分组结果 ---------- */
+.grp{display:flex; flex-direction:column; gap:6px}
+.grp > div{
+  background:var(--surface-2); border:1px solid var(--border);
+  border-radius:8px; padding:7px 10px; font-size:12.5px; line-height:1.6;
+}
+.grp strong{color:var(--accent); font-weight:600; margin-right:6px}
+
+/* ---------- 结果大字 ---------- */
+.money{
+  font-size:16px; letter-spacing:.12em; line-height:1.7;
+  font-family:"Songti SC", "SimSun", serif; font-weight:600;
+}
