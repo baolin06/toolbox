@@ -1548,7 +1548,442 @@ const TOOLS = [
   }
 },
 
-/* ---------- 23. 图片转 PDF ---------- */
+/* ---------- 23. 图片去水印 ---------- */
+{
+  id: 'dewatermark', cat: '图片', name: '图片去水印',
+  desc: '把水印涂掉，用周围像素补上；水印在边上的话直接裁掉更干净',
+  kw: '去水印 水印 消除 修复 涂抹 修补 裁剪 抠图 watermark inpaint 抹掉',
+  html: `
+    <input data-k="file" type="file" accept="image/*">
+    <div class="row tight">
+      <select data-k="mode" class="grow">
+        <option value="brush">涂抹修复 · 把水印涂掉，自动补背景</option>
+        <option value="crop">矩形裁剪 · 把带水印的边直接裁掉</option>
+      </select>
+    </div>
+    <div data-k="brushbar" class="row tight">
+      <label class="fld">笔刷 <input data-k="size" type="range" min="8" max="120" value="34" style="width:96px"></label>
+      <button class="btn mini" data-a="erase">改擦除</button>
+      <button class="btn mini" data-a="undo" disabled>撤销</button>
+      <button class="btn mini" data-a="clear" disabled>清空</button>
+    </div>
+    <div data-k="cropbar" class="row tight" style="display:none">
+      <span class="hint grow">在图上按住拖一个框，框外会被裁掉</span>
+      <button class="btn mini" data-a="redraw" disabled>重画</button>
+    </div>
+    <div style="background:var(--md-surface-container-highest);border-radius:12px;overflow:hidden;line-height:0">
+      <canvas data-k="cv" style="display:none;width:auto;height:auto;max-width:100%;max-height:440px;margin:0 auto;cursor:crosshair;touch-action:none"></canvas>
+    </div>
+    <div class="row tight">
+      <button class="btn primary mini" data-a="run" disabled>开始修复</button>
+      <button class="btn mini" data-a="cmp" disabled>对比</button>
+      <button class="btn mini" data-a="save" disabled>保存</button>
+      <span class="hint grow" data-k="msg">先选一张图片</span>
+    </div>`,
+  init(el) {
+    const fileIn = $('[data-k="file"]', el), modeSel = $('[data-k="mode"]', el),
+      brushBar = $('[data-k="brushbar"]', el), cropBar = $('[data-k="cropbar"]', el),
+      sizeIn = $('[data-k="size"]', el), cv = $('[data-k="cv"]', el),
+      runBtn = $('[data-a="run"]', el), cmpBtn = $('[data-a="cmp"]', el),
+      saveBtn = $('[data-a="save"]', el), msg = $('[data-k="msg"]', el),
+      eraseBtn = $('[data-a="erase"]', el), undoBtn = $('[data-a="undo"]', el),
+      clearBtn = $('[data-a="clear"]', el), redrawBtn = $('[data-a="redraw"]', el);
+    const ctx = cv.getContext('2d');
+    const maskCv = document.createElement('canvas');
+    const mctx = maskCv.getContext('2d');
+    const MAXDIM = 3600;
+    let src = null, out = null, strokes = [], cur = null;
+    let eraseMode = false, cropRect = null, comparing = false, dragFrom = null;
+    let baseName = 'image';
+
+    function paint() {
+      if (!src) return;
+      const w = cv.width, h = cv.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(comparing && out ? src : (out || src), 0, 0);
+      if (!out) {
+        ctx.globalAlpha = 0.45;
+        ctx.drawImage(maskCv, 0, 0);
+        ctx.globalAlpha = 1;
+      }
+      if (cropRect) {
+        const r = cropRect;
+        ctx.fillStyle = 'rgba(0,0,0,.5)';
+        ctx.fillRect(0, 0, w, r.y);
+        ctx.fillRect(0, r.y + r.h, w, h - r.y - r.h);
+        ctx.fillRect(0, r.y, r.x, r.h);
+        ctx.fillRect(r.x + r.w, r.y, w - r.x - r.w, r.h);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(2, w / 360);
+        ctx.setLineDash([9, 7]);
+        ctx.strokeRect(r.x, r.y, r.w, r.h);
+        ctx.setLineDash([]);
+      }
+    }
+
+    function strokeOn(c, st) {
+      c.globalCompositeOperation = st.erase ? 'destination-out' : 'source-over';
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      c.lineWidth = st.w;
+      c.strokeStyle = '#ff4040'; c.fillStyle = '#ff4040';
+      const p = st.pts;
+      if (p.length === 1) {
+        c.beginPath(); c.arc(p[0].x, p[0].y, st.w / 2, 0, Math.PI * 2); c.fill();
+      } else {
+        c.beginPath(); c.moveTo(p[0].x, p[0].y);
+        for (let i = 1; i < p.length; i++) c.lineTo(p[i].x, p[i].y);
+        c.stroke();
+      }
+      c.globalCompositeOperation = 'source-over';
+    }
+    function redrawMask() {
+      mctx.clearRect(0, 0, maskCv.width, maskCv.height);
+      strokes.forEach(st => strokeOn(mctx, st));
+    }
+    function resetResult() {
+      out = null; comparing = false;
+      cmpBtn.disabled = true; saveBtn.disabled = true;
+      cmpBtn.textContent = '对比';
+    }
+
+    function toImg(e) {
+      const r = cv.getBoundingClientRect();
+      return {
+        x: (e.clientX - r.left) * cv.width / r.width,
+        y: (e.clientY - r.top) * cv.height / r.height
+      };
+    }
+
+    fileIn.onchange = () => {
+      const f = fileIn.files && fileIn.files[0];
+      if (!f) return;
+      if (!/^image\//.test(f.type)) { msg.textContent = '请选择图片文件'; return; }
+      const im = new Image();
+      const u = URL.createObjectURL(f);
+      im.onload = () => {
+        URL.revokeObjectURL(u);
+        const s = Math.min(1, MAXDIM / Math.max(im.width, im.height));
+        const w = Math.max(1, Math.round(im.width * s));
+        const h = Math.max(1, Math.round(im.height * s));
+        src = document.createElement('canvas');
+        src.width = w; src.height = h;
+        src.getContext('2d').drawImage(im, 0, 0, w, h);
+        maskCv.width = w; maskCv.height = h;
+        cv.width = w; cv.height = h;
+        cv.style.display = 'block';
+        out = null; strokes = []; cur = null; cropRect = null;
+        comparing = false; dragFrom = null; eraseMode = false;
+        eraseBtn.textContent = '改擦除';
+        baseName = f.name.replace(/\.[^.]+$/, '');
+        runBtn.disabled = true; cmpBtn.disabled = true; saveBtn.disabled = true;
+        undoBtn.disabled = true; clearBtn.disabled = true; redrawBtn.disabled = true;
+        cmpBtn.textContent = '对比';
+        runBtn.textContent = modeSel.value === 'crop' ? '应用裁剪' : '开始修复';
+        paint();
+        msg.textContent = w + ' × ' + h + (s < 1 ? '（大图已缩到 ' + MAXDIM + 'px 内）' : '') +
+          (modeSel.value === 'crop' ? ' · 拖一个框' : ' · 涂掉水印后点开始修复');
+      };
+      im.onerror = () => { msg.textContent = '图片读取失败'; };
+      im.src = u;
+    };
+
+    modeSel.onchange = () => {
+      const crop = modeSel.value === 'crop';
+      brushBar.style.display = crop ? 'none' : '';
+      cropBar.style.display = crop ? '' : 'none';
+      runBtn.textContent = crop ? '应用裁剪' : '开始修复';
+      cropRect = null; dragFrom = null;
+      if (src) paint();
+      runBtn.disabled = crop ? true : !strokes.length;
+      redrawBtn.disabled = true;
+      msg.textContent = crop ? '拖一个框把水印圈在外面' : '涂掉水印，再点开始修复';
+    };
+
+    cv.addEventListener('pointerdown', e => {
+      if (!src || e.button !== 0) return;
+      try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+      const p = toImg(e);
+      if (modeSel.value === 'crop') {
+        dragFrom = p;
+        cropRect = { x: p.x, y: p.y, w: 0, h: 0 };
+        paint();
+        return;
+      }
+      const scale = cv.width / cv.getBoundingClientRect().width;
+      resetResult();
+      cur = {
+        w: Math.max(2, (+sizeIn.value || 34) * scale),
+        erase: eraseMode,
+        pts: [p]
+      };
+      strokeOn(mctx, cur);
+      paint();
+    });
+
+    cv.addEventListener('pointermove', e => {
+      if (!src) return;
+      if (modeSel.value === 'crop') {
+        if (!dragFrom) return;
+        const p = toImg(e);
+        cropRect = {
+          x: Math.min(dragFrom.x, p.x), y: Math.min(dragFrom.y, p.y),
+          w: Math.abs(p.x - dragFrom.x), h: Math.abs(p.y - dragFrom.y)
+        };
+        paint();
+        return;
+      }
+      if (!cur) return;
+      const p = toImg(e);
+      const last = cur.pts[cur.pts.length - 1];
+      if (Math.abs(p.x - last.x) + Math.abs(p.y - last.y) < 1.6) return;
+      cur.pts.push(p);
+      strokeOn(mctx, { w: cur.w, erase: cur.erase, pts: [last, p] });
+      paint();
+    });
+
+    const endStroke = () => {
+      if (!src) return;
+      if (modeSel.value === 'crop') {
+        const ok = cropRect && cropRect.w >= 8 && cropRect.h >= 8;
+        if (!ok) cropRect = null;
+        runBtn.disabled = !ok;
+        redrawBtn.disabled = !ok;
+        dragFrom = null;
+        paint();
+        return;
+      }
+      if (!cur) return;
+      strokes.push(cur);
+      cur = null;
+      undoBtn.disabled = false; clearBtn.disabled = false; runBtn.disabled = false;
+      msg.textContent = '涂好就点「开始修复」，不满意可继续涂';
+    };
+    cv.addEventListener('pointerup', endStroke);
+    cv.addEventListener('pointercancel', endStroke);
+
+    eraseBtn.onclick = () => {
+      eraseMode = !eraseMode;
+      eraseBtn.textContent = eraseMode ? '改涂抹' : '改擦除';
+    };
+    undoBtn.onclick = () => {
+      strokes.pop();
+      redrawMask();
+      resetResult();
+      const has = strokes.length > 0;
+      undoBtn.disabled = !has; clearBtn.disabled = !has; runBtn.disabled = !has;
+      paint();
+    };
+    clearBtn.onclick = () => {
+      strokes = []; cur = null;
+      redrawMask();
+      resetResult();
+      undoBtn.disabled = true; clearBtn.disabled = true; runBtn.disabled = true;
+      paint();
+      msg.textContent = '涂抹已清空';
+    };
+    redrawBtn.onclick = () => {
+      cropRect = null; dragFrom = null;
+      runBtn.disabled = true; redrawBtn.disabled = true;
+      paint();
+    };
+    cmpBtn.onclick = () => {
+      if (!out) return;
+      comparing = !comparing;
+      cmpBtn.textContent = comparing ? '看结果' : '对比';
+      paint();
+    };
+
+    runBtn.onclick = async () => {
+      if (!src) return;
+      if (modeSel.value === 'crop') { doCrop(); return; }
+      await doInpaint();
+    };
+
+    function doCrop() {
+      if (!cropRect || cropRect.w < 8 || cropRect.h < 8) {
+        msg.textContent = '先拖一个足够大的框';
+        return;
+      }
+      const x = Math.round(cropRect.x), y = Math.round(cropRect.y);
+      const w = Math.max(1, Math.round(cropRect.w)), h = Math.max(1, Math.round(cropRect.h));
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(src, x, y, w, h, 0, 0, w, h);
+      src = c;
+      maskCv.width = w; maskCv.height = h;
+      cv.width = w; cv.height = h;
+      out = src; strokes = []; cur = null; cropRect = null; comparing = false; dragFrom = null;
+      undoBtn.disabled = true; clearBtn.disabled = true; redrawBtn.disabled = true;
+      runBtn.disabled = true; cmpBtn.disabled = true; saveBtn.disabled = false;
+      paint();
+      msg.textContent = '已裁成 ' + w + ' × ' + h + ' · 可以直接保存，也可以切到涂抹继续修';
+    }
+
+    /* 边界扩散初始化 + 高斯-赛德尔平滑：用已知像素往里推，把涂抹区填平 */
+    async function doInpaint() {
+      if (!strokes.length) { msg.textContent = '先在图上把水印涂掉'; return; }
+      runBtn.disabled = true; saveBtn.disabled = true; cmpBtn.disabled = true;
+      msg.textContent = '修复中… 0%';
+      await new Promise(r => setTimeout(r, 16));
+
+      const w = src.width, h = src.height;
+      if (w < 3 || h < 3) { msg.textContent = '图片太小'; runBtn.disabled = false; return; }
+
+      const o = document.createElement('canvas');
+      o.width = w; o.height = h;
+      const octx = o.getContext('2d');
+      octx.drawImage(src, 0, 0);
+
+      const md = mctx.getImageData(0, 0, w, h).data;
+      const mk = new Uint8Array(w * h);
+      let x0 = w, y0 = h, x1 = -1, y1 = -1, cnt = 0;
+      for (let i = 0, n = w * h; i < n; i++) {
+        if (md[i * 4 + 3] > 8) {
+          mk[i] = 1; cnt++;
+          const x = i % w, y = (i / w) | 0;
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+      if (!cnt) { msg.textContent = '没检测到涂抹区域'; runBtn.disabled = false; return; }
+
+      /* 膨胀 2px，盖住水印抗锯齿的柔边 */
+      for (let k = 0; k < 2; k++) {
+        const cp = mk.slice();
+        for (let y = Math.max(1, y0 - 1); y <= Math.min(h - 2, y1 + 1); y++) {
+          for (let x = Math.max(1, x0 - 1); x <= Math.min(w - 2, x1 + 1); x++) {
+            const i = y * w + x;
+            if (!cp[i] && (cp[i - 1] || cp[i + 1] || cp[i - w] || cp[i + w])) mk[i] = 1;
+          }
+        }
+      }
+
+      const img = octx.getImageData(0, 0, w, h);
+      const d = img.data;
+
+      /* 膨胀后重算边界：保证四个方向扫描的起点一定落在遮罩之外 */
+      {
+        let nx0 = w, ny0 = h, nx1 = -1, ny1 = -1;
+        for (let y = Math.max(0, y0 - 2); y <= Math.min(h - 1, y1 + 2); y++) {
+          for (let x = Math.max(0, x0 - 2); x <= Math.min(w - 1, x1 + 2); x++) {
+            if (!mk[y * w + x]) continue;
+            if (x < nx0) nx0 = x;
+            if (x > nx1) nx1 = x;
+            if (y < ny0) ny0 = y;
+            if (y > ny1) ny1 = y;
+          }
+        }
+        if (nx1 >= 0) { x0 = nx0; y0 = ny0; x1 = nx1; y1 = ny1; }
+      }
+
+      /* 四方向按距离加权插值：上下优先保住渐变，左右负责横向连续 */
+      const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+      const accR = new Float32Array(bw * bh), accG = new Float32Array(bw * bh);
+      const accB = new Float32Array(bw * bh), accW = new Float32Array(bw * bh);
+      const ax0 = Math.max(0, x0 - 1), ax1 = Math.min(w - 1, x1 + 1);
+      const ay0 = Math.max(0, y0 - 1), ay1 = Math.min(h - 1, y1 + 1);
+      const NONE = 1 << 28;
+      const addAcc = (x, y, rr, gg, bb, dist) => {
+        const t = (y - y0) * bw + (x - x0);
+        const wt = 1 / (dist * dist + 1);
+        accR[t] += rr * wt; accG[t] += gg * wt; accB[t] += bb * wt; accW[t] += wt;
+      };
+      let lr = 0, lg = 0, lb = 0, lp = 0;
+      for (let x = ax0; x <= ax1; x++) {
+        lp = -NONE;
+        for (let y = ay0; y <= ay1; y++) {
+          const i = y * w + x;
+          if (!mk[i]) { lr = d[i * 4]; lg = d[i * 4 + 1]; lb = d[i * 4 + 2]; lp = y; }
+          else if (lp > -NONE) addAcc(x, y, lr, lg, lb, y - lp);
+        }
+        lp = NONE;
+        for (let y = ay1; y >= ay0; y--) {
+          const i = y * w + x;
+          if (!mk[i]) { lr = d[i * 4]; lg = d[i * 4 + 1]; lb = d[i * 4 + 2]; lp = y; }
+          else if (lp < NONE) addAcc(x, y, lr, lg, lb, lp - y);
+        }
+      }
+      lr = 0; lg = 0; lb = 0;
+      for (let y = ay0; y <= ay1; y++) {
+        lp = -NONE;
+        for (let x = ax0; x <= ax1; x++) {
+          const i = y * w + x;
+          if (!mk[i]) { lr = d[i * 4]; lg = d[i * 4 + 1]; lb = d[i * 4 + 2]; lp = x; }
+          else if (lp > -NONE) addAcc(x, y, lr, lg, lb, x - lp);
+        }
+        lp = NONE;
+        for (let x = ax1; x >= ax0; x--) {
+          const i = y * w + x;
+          if (!mk[i]) { lr = d[i * 4]; lg = d[i * 4 + 1]; lb = d[i * 4 + 2]; lp = x; }
+          else if (lp < NONE) addAcc(x, y, lr, lg, lb, lp - x);
+        }
+      }
+
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const i = y * w + x;
+          if (!mk[i]) continue;
+          const t = (y - y0) * bw + (x - x0);
+          const s = accW[t];
+          if (s > 0) {
+            d[i * 4] = accR[t] / s;
+            d[i * 4 + 1] = accG[t] / s;
+            d[i * 4 + 2] = accB[t] / s;
+          }
+        }
+      }
+      msg.textContent = '修复中… 平滑过渡';
+
+      /* 少量平滑，抹掉 8bit 取整带来的色带；只动涂抹区，不影响周围 */
+      const bx0 = Math.max(1, x0), bx1 = Math.min(w - 2, x1);
+      const by0 = Math.max(1, y0), by1 = Math.min(h - 2, y1);
+      if (bx1 >= bx0 && by1 >= by0) {
+        const inBox = [];
+        for (let y = by0; y <= by1; y++) {
+          for (let x = bx0; x <= bx1; x++) {
+            const i = y * w + x;
+            if (mk[i]) inBox.push(i);
+          }
+        }
+        for (let it = 0; it < 3; it++) {
+          for (let k = 0; k < inBox.length; k++) {
+            const i = inBox[k];
+            const a = (i - 1) * 4, b2 = (i + 1) * 4, c2 = (i - w) * 4, e2 = (i + w) * 4;
+            d[i * 4] = (d[a] + d[b2] + d[c2] + d[e2]) / 4;
+            d[i * 4 + 1] = (d[a + 1] + d[b2 + 1] + d[c2 + 1] + d[e2 + 1]) / 4;
+            d[i * 4 + 2] = (d[a + 2] + d[b2 + 2] + d[c2 + 2] + d[e2 + 2]) / 4;
+          }
+          await new Promise(r => setTimeout(r, 0));
+        }
+      }
+
+      octx.putImageData(img, 0, 0);
+      out = o; comparing = false;
+      cmpBtn.textContent = '对比'; cmpBtn.disabled = false; saveBtn.disabled = false;
+      runBtn.disabled = false;
+      paint();
+      msg.textContent = '✓ 修复完成 · 还有痕迹就再涂一遍，会重新从原图算';
+    }
+
+    saveBtn.onclick = () => {
+      if (!out) return;
+      out.toBlob(b => {
+        if (!b) { msg.textContent = '导出失败'; return; }
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(b);
+        a.download = baseName + '-去水印.jpg';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(a.href); }, 1200);
+        toast('已保存 ' + (b.size / 1024).toFixed(0) + ' KB');
+      }, 'image/jpeg', 0.92);
+    };
+  }
+},
+
+/* ---------- 24. 图片转 PDF ---------- */
 {
   id: 'topdf', cat: '图片', name: '图片转 PDF',
   desc: '手机拍的照片、扫描件合成一个 PDF，一图一页，直接发客户',
@@ -1721,7 +2156,7 @@ const TOOLS = [
   }
 },
 
-/* ---------- 24. 长图拼接 ---------- */
+/* ---------- 25. 长图拼接 ---------- */
 {
   id: 'stitch', cat: '图片', name: '长图拼接',
   desc: '多张截图纵向拼成一张长图，做流程说明、聊天记录汇总',
@@ -1837,6 +2272,7 @@ let activeCat = '全部', query = '';
 const CAT_ORDER = ['图片', '文字', '计算', '效率', '进阶'];
 const CAT_MAP = {
   img: '图片', picker: '图片', watermark: '图片', topdf: '图片', stitch: '图片',
+  dewatermark: '图片',
   wordcount: '文字', typeset: '文字', diff: '文字', rmb: '文字',
   loan: '计算', pct: '计算', datediff: '计算', unit: '计算',
   uuid: '效率', pw: '效率', ts: '效率', shuffle: '效率',
