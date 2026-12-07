@@ -1416,342 +1416,440 @@ const TOOLS = [
   }
 },
 
-/* ============================================================
-   以下为联网区工具：数据来自公开接口，需要网络
-   ============================================================ */
-
-/* ---------- 22. 天气 ---------- */
+/* ---------- 22. 图片加水印 ---------- */
 {
-  id: 'weather', region: 'net', cat: '生活', name: '天气',
-  desc: '实时天气和未来 5 天，Open-Meteo 公开接口，免密钥',
-  kw: '天气 气温 下雨 预报 weather 城市 温度 穿衣 冷空气',
+  id: 'watermark', cat: '图片', name: '图片加水印',
+  desc: '批量给图片加文字水印，报价单、样品图发出去不怕被盗用',
+  kw: '水印 加水印 防盗 版权 样品 报价 批量 watermark 照片',
   html: `
+    <input data-k="file" type="file" accept="image/*" multiple>
+    <input data-k="text" type="text" value="仅供样品参考 · 请勿盗用" placeholder="水印文字">
     <div class="row tight">
-      <input data-k="city" type="text" class="grow" placeholder="城市名，如 杭州、广州、成都">
-      <button class="btn primary mini" data-a="go">查询</button>
+      <select data-k="pos" class="grow">
+        <option value="br">水印位置：右下角</option>
+        <option value="bc">水印位置：底部居中</option>
+        <option value="cc">水印位置：正中</option>
+        <option value="tl">水印位置：左上角</option>
+        <option value="tile">水印位置：平铺满图（最难去掉）</option>
+      </select>
     </div>
-    <div class="msg" data-k="msg">输入城市名后点查询</div>
-    <div data-k="now"></div>
-    <div class="wx-days" data-k="days" style="display:none"></div>`,
+    <div class="row tight">
+      <label class="fld">字号 <input data-k="size" type="number" value="4" min="1" max="20"></label>
+      <label class="fld">透明 <input data-k="alpha" type="number" value="45" min="5" max="100" step="5"></label>
+      <label class="fld">颜色 <input data-k="color" type="color" value="#ffffff"></label>
+    </div>
+    <div class="row tight">
+      <button class="btn primary mini" data-a="run" disabled>加水印</button>
+      <button class="btn mini" data-a="all" disabled>全部保存</button>
+      <span class="hint grow" data-k="msg">可以一次选多张</span>
+    </div>
+    <div data-k="out" style="display:flex;flex-direction:column;gap:6px;max-height:250px;overflow:auto"></div>`,
   init(el) {
-    const city = $('[data-k="city"]', el), msg = $('[data-k="msg"]', el),
-      nowBox = $('[data-k="now"]', el), daysBox = $('[data-k="days"]', el);
-    const WMO = {
-      0: ['晴', '☀️'], 1: ['晴间少云', '🌤'], 2: ['多云', '⛅'], 3: ['阴', '☁️'],
-      45: ['有雾', '🌫'], 48: ['雾凇', '🌫'],
-      51: ['小毛毛雨', '🌦'], 53: ['毛毛雨', '🌦'], 55: ['大毛毛雨', '🌦'],
-      56: ['冻毛毛雨', '🌧'], 57: ['强冻毛毛雨', '🌧'],
-      61: ['小雨', '🌦'], 63: ['中雨', '🌧'], 65: ['大雨', '🌧'],
-      66: ['冻雨', '🌧'], 67: ['强冻雨', '🌧'],
-      71: ['小雪', '🌨'], 73: ['中雪', '🌨'], 75: ['大雪', '❄️'], 77: ['雪粒', '❄️'],
-      80: ['小阵雨', '🌦'], 81: ['阵雨', '🌧'], 82: ['强阵雨', '⛈'],
-      85: ['小阵雪', '🌨'], 86: ['大阵雪', '❄️'],
-      95: ['雷阵雨', '⛈'], 96: ['雷阵雨伴冰雹', '⛈'], 99: ['强雷雨伴冰雹', '⛈']
-    };
-    async function go() {
-      const q = city.value.trim();
-      if (!q) { msg.className = 'msg'; msg.textContent = '先输入城市名'; return; }
-      msg.className = 'msg'; msg.textContent = '查询中…';
-      nowBox.innerHTML = ''; daysBox.style.display = 'none';
-      try {
-        const g = await getJSON('https://geocoding-api.open-meteo.com/v1/search?name=' +
-          encodeURIComponent(q) + '&count=1&language=zh&format=json');
-        if (!g.results || !g.results.length) throw new Error('没找到这个城市，换个写法试试');
-        const p = g.results[0];
-        const w = await getJSON('https://api.open-meteo.com/v1/forecast?latitude=' + p.latitude +
-          '&longitude=' + p.longitude +
-          '&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m' +
-          '&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5');
-        const cur = w.current;
-        const code = WMO[cur.weather_code] || ['未知天气', '❓'];
-        nowBox.innerHTML =
-          '<div class="wx-now"><div class="wx-temp">' + Math.round(cur.temperature_2m) + '<small>°C</small></div>' +
-          '<div class="wx-txt"><b>' + esc(p.name) + (p.admin1 ? ' · ' + esc(p.admin1) : '') + '</b>' +
-          '<span>' + code[1] + ' ' + code[0] + '</span>' +
-          '<span>体感 ' + Math.round(cur.apparent_temperature) + '° · 湿度 ' + cur.relative_humidity_2m +
-          '% · 风 ' + Math.round(cur.wind_speed_10m) + ' km/h</span></div></div>';
-        const WD = '日一二三四五六';
-        daysBox.style.display = '';
-        daysBox.innerHTML = w.daily.time.map((d, i) => {
-          const c = WMO[w.daily.weather_code[i]] || ['', '❓'];
-          const day = new Date(d + 'T00:00:00');
-          const label = i === 0 ? '今天' : '周' + WD[day.getDay()];
-          return '<div class="wx-day"><span>' + label + '</span><em>' + c[1] + '</em>' +
-            '<b>' + Math.round(w.daily.temperature_2m_max[i]) + '°</b>' +
-            '<span>' + Math.round(w.daily.temperature_2m_min[i]) + '°</span></div>';
-        }).join('');
-        msg.textContent = '';
-      } catch (e) {
-        msg.className = 'msg err';
-        msg.textContent = '✗ ' + (e.message || '请求失败') + '　（这个工具需要联网）';
+    const fileIn = $('[data-k="file"]', el), textIn = $('[data-k="text"]', el),
+      pos = $('[data-k="pos"]', el), sizeIn = $('[data-k="size"]', el),
+      alphaIn = $('[data-k="alpha"]', el), colorIn = $('[data-k="color"]', el),
+      runBtn = $('[data-a="run"]', el), allBtn = $('[data-a="all"]', el),
+      msg = $('[data-k="msg"]', el), out = $('[data-k="out"]', el);
+    let files = [];
+    const readImg = f => new Promise((ok, no) => {
+      const im = new Image(), u = URL.createObjectURL(f);
+      im.onload = () => { URL.revokeObjectURL(u); ok(im); };
+      im.onerror = () => { URL.revokeObjectURL(u); no(new Error(f.name + ' 读取失败')); };
+      im.src = u;
+    });
+    const kb = n => n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+
+    function stamp(ctx, w, h, text, p, fs, alpha) {
+      ctx.font = '600 ' + fs + 'px "PingFang SC","Microsoft YaHei",system-ui,sans-serif';
+      ctx.globalAlpha = alpha;
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(text).width;
+      if (p === 'tile') {
+        ctx.save();
+        ctx.translate(w / 2, h / 2);
+        ctx.rotate(-Math.PI / 7);
+        const dx = tw + fs * 2.4, dy = fs * 3.6;
+        const rx = Math.ceil(Math.hypot(w, h) / dx), ry = Math.ceil(Math.hypot(w, h) / dy);
+        for (let i = -rx; i <= rx; i++) {
+          for (let j = -ry; j <= ry; j++) ctx.fillText(text, i * dx, j * dy);
+        }
+        ctx.restore();
+      } else {
+        const pad = Math.round(fs * 0.9);
+        let x = pad, y = pad + fs / 2;
+        if (p === 'br') { x = w - tw - pad; y = h - pad - fs / 2; }
+        else if (p === 'bc') { x = (w - tw) / 2; y = h - pad - fs / 2; }
+        else if (p === 'cc') { x = (w - tw) / 2; y = h / 2; }
+        ctx.fillText(text, x, y);
       }
+      ctx.globalAlpha = 1;
     }
-    $('[data-a="go"]', el).onclick = go;
-    city.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+
+    fileIn.onchange = () => {
+      files = Array.from(fileIn.files || []).filter(f => /^image\//.test(f.type));
+      runBtn.disabled = !files.length;
+      allBtn.disabled = true;
+      out.innerHTML = '';
+      msg.textContent = files.length ? '已选 ' + files.length + ' 张，点「加水印」开始' : '没选到图片';
+    };
+
+    runBtn.onclick = async () => {
+      if (!files.length) return;
+      const text = textIn.value.trim() || '仅供样品参考';
+      const p = pos.value, color = colorIn.value || '#ffffff';
+      const pct = Math.min(20, Math.max(1, +sizeIn.value || 4));
+      const alpha = Math.min(1, Math.max(0.05, (+alphaIn.value || 45) / 100));
+      runBtn.disabled = true; allBtn.disabled = true;
+      out.innerHTML = '';
+      let ok = 0;
+      for (let i = 0; i < files.length; i++) {
+        msg.textContent = '处理中… ' + (i + 1) + ' / ' + files.length;
+        try {
+          const img = await readImg(files[i]);
+          const cv = document.createElement('canvas');
+          cv.width = img.width; cv.height = img.height;
+          const ctx = cv.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          ctx.fillStyle = color;
+          stamp(ctx, img.width, img.height, text, p,
+            Math.max(10, Math.round(img.width * pct / 100)), alpha);
+          const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
+          if (!blob) throw new Error('导出失败');
+          const name = files[i].name.replace(/\.[^.]+$/, '') + '-水印.jpg';
+          const url = URL.createObjectURL(blob);
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:8px';
+          const th = document.createElement('img');
+          th.src = url;
+          th.style.cssText = 'width:44px;height:44px;object-fit:cover;border-radius:8px;flex:none;background:var(--md-surface-container-high)';
+          const nm = document.createElement('span');
+          nm.className = 'hint grow';
+          nm.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+          nm.textContent = name + ' · ' + kb(blob.size);
+          const a = document.createElement('a');
+          a.className = 'btn mini';
+          a.href = url; a.download = name; a.textContent = '保存';
+          row.append(th, nm, a);
+          out.appendChild(row);
+          ok++;
+        } catch (e) { /* 单张失败不影响整批 */ }
+      }
+      msg.textContent = ok ? '✓ ' + ok + ' 张完成，点右侧「保存」' : '✗ 全部失败，检查图片格式';
+      allBtn.disabled = !ok;
+      runBtn.disabled = false;
+    };
+
+    allBtn.onclick = async () => {
+      const as = $$('a[download]', out);
+      if (!as.length) return;
+      for (const a of as) { a.click(); await new Promise(r => setTimeout(r, 260)); }
+      toast('已触发 ' + as.length + ' 个下载，浏览器可能询问是否允许多文件下载');
+    };
   }
 },
 
-/* ---------- 23. 汇率换算 ---------- */
+/* ---------- 23. 图片转 PDF ---------- */
 {
-  id: 'fx', region: 'net', cat: '换算', name: '汇率换算',
-  desc: '实时汇率，数据来自 currency-api（每日更新），支持 20 种常用币种',
-  kw: '汇率 换算 美元 港币 日元 欧元 换汇 外币 currency',
+  id: 'topdf', cat: '图片', name: '图片转 PDF',
+  desc: '手机拍的照片、扫描件合成一个 PDF，一图一页，直接发客户',
+  kw: 'pdf 图片转pdf 合并 扫描件 合同 报销 发票 简历 附件',
   html: `
+    <input data-k="file" type="file" accept="image/*" multiple>
     <div class="row tight">
-      <input data-k="amt" type="number" value="100" class="grow" title="金额">
-      <select data-k="from" style="width:104px"></select>
-      <button class="btn mini" data-a="swap">⇄</button>
-      <select data-k="to" style="width:104px"></select>
+      <select data-k="size" class="grow">
+        <option value="fit">页面跟图片一样大（无白边）</option>
+        <option value="a4">统一 A4 竖版（图片居中留白）</option>
+      </select>
     </div>
-    <div class="out big" data-k="out" style="border:0;background:transparent;padding:0">—</div>
     <div class="row tight">
-      <button class="btn primary mini" data-a="go">换算</button>
-      <button class="btn mini" data-a="copy">复制</button>
-      <span class="hint grow" data-k="date"></span>
+      <label class="fld">画质 <input data-k="q" type="number" value="85" min="50" max="100" step="5"></label>
+      <span class="hint grow">数字越小，文件越小</span>
+    </div>
+    <div class="row tight">
+      <button class="btn primary mini" data-a="run" disabled>生成 PDF</button>
+      <button class="btn mini" data-a="dl" disabled>保存 PDF</button>
+      <span class="hint grow" data-k="msg">按选择顺序合成，一图一页</span>
     </div>`,
   init(el) {
-    const CCY = [
-      ['CNY', '人民币'], ['USD', '美元'], ['HKD', '港币'], ['EUR', '欧元'], ['JPY', '日元'],
-      ['GBP', '英镑'], ['KRW', '韩元'], ['TWD', '新台币'], ['MOP', '澳门元'], ['SGD', '新加坡元'],
-      ['THB', '泰铢'], ['MYR', '林吉特'], ['AUD', '澳元'], ['CAD', '加元'], ['RUB', '卢布'],
-      ['VND', '越南盾'], ['PHP', '比索'], ['AED', '迪拉姆'], ['CHF', '瑞郎'], ['NZD', '新西兰元']
-    ];
-    const amt = $('[data-k="amt"]', el), fromSel = $('[data-k="from"]', el),
-      toSel = $('[data-k="to"]', el), out = $('[data-k="out"]', el),
-      dateEl = $('[data-k="date"]', el), msgEl = document.createElement('div');
-    msgEl.className = 'msg';
-    out.parentNode.insertBefore(msgEl, out);
-    const opts = CCY.map(c => '<option value="' + c[0] + '">' + c[0] + ' ' + c[1] + '</option>').join('');
-    fromSel.innerHTML = opts; toSel.innerHTML = opts;
-    fromSel.value = 'CNY'; toSel.value = 'USD';
-    let rates = null, rateDate = '';
-    const fmt = v => {
-      if (!isFinite(v)) return '—';
-      const a = Math.abs(v);
-      if (a !== 0 && a < 0.01) return v.toPrecision(4);
-      if (a < 1) return v.toFixed(4);
-      if (a < 1000) return v.toFixed(2);
-      return v.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
-    };
-    async function load() {
-      msgEl.className = 'msg'; msgEl.textContent = '获取汇率…';
-      try {
-        const d = await getJSON('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/cny.json');
-        rates = d.cny; rateDate = d.date;
-        dateEl.textContent = '数据日期 ' + d.date;
-        msgEl.textContent = '';
-        calc();
-      } catch (e) {
-        msgEl.className = 'msg err';
-        msgEl.textContent = '✗ ' + (e.message || '请求失败') + '　（需要联网，汇率来自 jsDelivr）';
-      }
-    }
-    function calc() {
-      if (!rates) return;
-      const a = parseFloat(amt.value);
-      if (!isFinite(a)) { out.textContent = '—'; return; }
-      const f = fromSel.value, t = toSel.value;
-      const rf = f === 'CNY' ? 1 : rates[f.toLowerCase()];
-      const rt = t === 'CNY' ? 1 : rates[t.toLowerCase()];
-      if (!rf || !rt) { out.textContent = '暂无该币种'; return; }
-      out.textContent = fmt(a / rf * rt) + ' ' + t;
-    }
-    $('[data-a="go"]', el).onclick = () => { if (rates) calc(); else load(); };
-    $('[data-a="swap"]', el).onclick = () => {
-      const f = fromSel.value; fromSel.value = toSel.value; toSel.value = f;
-      calc();
-    };
-    $('[data-a="copy"]', el).onclick = () => copyText(out.textContent);
-    amt.addEventListener('input', calc);
-    fromSel.addEventListener('change', calc);
-    toSel.addEventListener('change', calc);
-    load();
-  }
-},
-
-/* ---------- 24. 翻译 ---------- */
-{
-  id: 'translate', region: 'net', cat: '文本', name: '翻译',
-  desc: '中英日韩互译，走 MyMemory 公共接口，长文自动分段',
-  kw: '翻译 中英 英文 日文 韩文 translate 外文 论文',
-  html: `
-    <textarea data-k="src" rows="3" placeholder="输入要翻译的内容"></textarea>
-    <div class="row tight">
-      <select data-k="dir" class="grow">
-        <option value="zh-CN|en">中文 → 英文</option>
-        <option value="en|zh-CN">英文 → 中文</option>
-        <option value="zh-CN|ja">中文 → 日文</option>
-        <option value="zh-CN|ko">中文 → 韩文</option>
-        <option value="en|ja">英文 → 日文</option>
-      </select>
-      <button class="btn primary mini" data-a="go">翻译</button>
-      <button class="btn mini" data-a="copy">复制</button>
-    </div>
-    <textarea data-k="dst" rows="3" readonly placeholder="译文"></textarea>
-    <div class="msg" data-k="msg">MyMemory 每天有免费额度，超了要等第二天</div>`,
-  init(el) {
-    const src = $('[data-k="src"]', el), dst = $('[data-k="dst"]', el),
-      dir = $('[data-k="dir"]', el), msg = $('[data-k="msg"]', el);
-    function split(t, max) {
-      const segs = [];
-      let cur = '';
-      for (const ch of t) {
-        cur += ch;
-        if (/[。！？!?；;\n]/.test(ch) && cur.length >= max * 0.5) { segs.push(cur); cur = ''; }
-        else if (cur.length >= max) { segs.push(cur); cur = ''; }
-      }
-      if (cur) segs.push(cur);
-      return segs;
-    }
-    function unesc(s) {
-      const d = document.createElement('textarea');
-      d.innerHTML = s;
-      return d.value;
-    }
-    async function go() {
-      const text = src.value.trim();
-      if (!text) { msg.className = 'msg'; msg.textContent = '先输入要翻译的内容'; return; }
-      if (text.length > 2000) { msg.className = 'msg err'; msg.textContent = '内容太长，请控制在 2000 字符以内'; return; }
-      msg.className = 'msg'; msg.textContent = '翻译中…';
-      dst.value = '';
-      try {
-        const segs = split(text, 120);
-        const res = [];
-        for (const s of segs) {
-          const d = await getJSON('https://api.mymemory.translated.net/get?q=' +
-            encodeURIComponent(s) + '&langpair=' + encodeURIComponent(dir.value));
-          if (d.responseStatus !== 200) throw new Error(d.responseDetails || '接口返回异常');
-          res.push(unesc(d.responseData.translatedText));
-        }
-        dst.value = res.join('');
-        msg.className = 'msg ok';
-        msg.textContent = '✓ 完成 · 分 ' + segs.length + ' 段发送';
-      } catch (e) {
-        msg.className = 'msg err';
-        msg.textContent = '✗ ' + (e.message || '请求失败') + '　（需要联网，或今日免费额度已用完）';
-      }
-    }
-    $('[data-a="go"]', el).onclick = go;
-    $('[data-a="copy"]', el).onclick = () => copyText(dst.value);
-    src.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go(); }
+    const fileIn = $('[data-k="file"]', el), sizeSel = $('[data-k="size"]', el),
+      qIn = $('[data-k="q"]', el), runBtn = $('[data-a="run"]', el),
+      dlBtn = $('[data-a="dl"]', el), msg = $('[data-k="msg"]', el);
+    let files = [], cur = null;
+    const kb = n => n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+    const readImg = f => new Promise((ok, no) => {
+      const im = new Image(), u = URL.createObjectURL(f);
+      im.onload = () => { URL.revokeObjectURL(u); ok(im); };
+      im.onerror = () => { URL.revokeObjectURL(u); no(new Error(f.name + ' 读取失败')); };
+      im.src = u;
     });
-  }
-},
+    const toBytes = b => new Promise((ok, no) => {
+      const fr = new FileReader();
+      fr.onload = () => ok(new Uint8Array(fr.result));
+      fr.onerror = () => no(new Error('读取压缩结果失败'));
+      fr.readAsArrayBuffer(b);
+    });
 
-/* ---------- 25. 我的 IP ---------- */
-{
-  id: 'myip', region: 'net', cat: '网络', name: '我的 IP',
-  desc: '查公网 IP、归属地和运营商，排查网络问题用',
-  kw: 'ip 公网 地址 归属地 运营商 网络 出口 ipip',
-  html: `
-    <div class="row tight">
-      <button class="btn primary mini" data-a="go">查询我的 IP</button>
-      <button class="btn mini" data-a="copy">复制 IP</button>
-      <span class="hint grow" data-k="msg">数据来自 ipip.net</span>
-    </div>
-    <div data-k="res"></div>`,
-  init(el) {
-    const res = $('[data-k="res"]', el), msg = $('[data-k="msg"]', el);
-    let ip = '';
-    const kv = (k, v) => '<div class="kv"><span>' + k + '</span><span>' + esc(v) + '</span></div>';
-    async function go() {
-      msg.className = 'hint'; msg.textContent = '查询中…';
-      try {
-        const d = await getJSON('https://myip.ipip.net/json');
-        if (d.ret !== 'ok') throw new Error('接口返回异常');
-        const loc = (d.data.location || []).filter(x => x);
-        ip = d.data.ip;
-        res.innerHTML = kv('公网 IP', ip) + kv('归属地', loc.join(' / '));
-        msg.textContent = '';
-      } catch (e) {
-        msg.className = 'hint';
-        msg.textContent = '✗ ' + (e.message || '请求失败') + '（需要联网）';
-        res.innerHTML = '';
-      }
+    /* 把 canvas 编成 JPEG，长边不超过 1800，控制体积 */
+    function toJPEG(img, q) {
+      const s = Math.min(1, 1800 / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * s));
+      const h = Math.max(1, Math.round(img.height * s));
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      return new Promise((ok, no) => {
+        cv.toBlob(b => b ? ok({ blob: b, w, h }) : no(new Error('图片编码失败')), 'image/jpeg', q);
+      });
     }
-    $('[data-a="go"]', el).onclick = go;
-    $('[data-a="copy"]', el).onclick = () => copyText(ip);
-  }
-},
 
-/* ---------- 26. 节假日 ---------- */
-{
-  id: 'holiday', region: 'net', cat: '生活', name: '节假日查询',
-  desc: '查某天是工作日、周末还是法定节假日，含调休与加班工资倍数',
-  kw: '节假日 放假 调休 工作日 周末 加班 中秋 国庆 春节 元旦',
-  html: `
-    <div class="row tight">
-      <input data-k="d" type="date" class="grow">
-      <button class="btn primary mini" data-a="go">查询</button>
-    </div>
-    <div data-k="res"></div>
-    <div class="hint">数据来自 timor.tech，支持 2018 年以后的日期</div>`,
-  init(el) {
-    const dEl = $('[data-k="d"]', el), res = $('[data-k="res"]', el);
-    const now = new Date();
-    dEl.value = now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
-    const WD = '日一二三四五六';
-    const kv = (k, v, hi) => '<div class="kv"><span>' + k + '</span><span' +
-      (hi ? ' style="color:var(--accent);font-weight:600"' : '') + '>' + esc(v) + '</span></div>';
-    async function go() {
-      const v = dEl.value;
-      if (!v) { res.innerHTML = '<div class="msg err">先选一个日期</div>'; return; }
-      res.innerHTML = '<div class="msg">查询中…</div>';
-      try {
-        const d = await getJSON('https://timor.tech/api/holiday/info/' + v);
-        if (d.code !== 0) throw new Error(d.msg || '没有这一天的数据');
-        const t = d.type || {}, h = d.holiday;
-        const day = new Date(v + 'T00:00:00');
-        let kind, note = '';
-        if (t.type === 2) { kind = '法定节假日'; note = (h && h.name) || t.name || ''; }
-        else if (t.type === 3) { kind = '调休上班'; note = '周末要补班'; }
-        else if (t.type === 1) { kind = '周末休息'; }
-        else { kind = '工作日'; }
-        let html = kv('日期', v + ' 周' + WD[day.getDay()]) + kv('性质', kind + (note ? ' · ' + note : ''), true);
-        if (h && h.wage) {
-          html += kv('加班工资', h.wage === 3 ? '3 倍（法定节假日）' : h.wage === 2 ? '2 倍（休息日）' : '1 倍');
+    /* 手写 PDF：Catalog / Pages / (Image + Content + Page) × n / xref / trailer */
+    function makePDF(items, mode) {
+      const TE = new TextEncoder();
+      const parts = [];
+      let pos = 0;
+      const put = s => {
+        const b = typeof s === 'string' ? TE.encode(s) : s;
+        parts.push(b); pos += b.length;
+      };
+      const off = [];
+      const obj = (n, head, stream) => {
+        off[n] = pos;
+        put(n + ' 0 obj\n' + head + '\n');
+        if (stream) { put('stream\n'); put(stream); put('\nendstream\n'); }
+        put('endobj\n');
+      };
+      const n = items.length, total = 2 + n * 3;
+
+      put('%PDF-1.4\n');
+      obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+      obj(2, '<< /Type /Pages /Count ' + n + ' /Kids [' +
+        items.map((_, i) => (5 + i * 3) + ' 0 R').join(' ') + '] >>');
+
+      items.forEach((it, i) => {
+        const imgN = 3 + i * 3, cntN = 4 + i * 3, pgN = 5 + i * 3;
+        let pw, ph, w, h, x, y;
+        if (mode === 'a4') {
+          pw = 595.28; ph = 841.89;
+          const m = 16;
+          const s = Math.min((pw - m * 2) / it.w, (ph - m * 2) / it.h);
+          w = it.w * s; h = it.h * s;
+          x = (pw - w) / 2; y = (ph - h) / 2;
+        } else {
+          pw = it.w * 0.75; ph = it.h * 0.75;
+          w = pw; h = ph; x = 0; y = 0;
         }
-        res.innerHTML = html;
-      } catch (e) {
-        res.innerHTML = '<div class="msg err">✗ ' + esc(e.message || '请求失败') + '（需要联网）</div>';
+        obj(imgN,
+          '<< /Type /XObject /Subtype /Image /Width ' + it.w + ' /Height ' + it.h +
+          ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' +
+          it.jpeg.length + ' >>', it.jpeg);
+        const content = 'q\n' + w.toFixed(2) + ' 0 0 ' + h.toFixed(2) + ' ' +
+          x.toFixed(2) + ' ' + y.toFixed(2) + ' cm\n/Im0 Do\nQ\n';
+        obj(cntN, '<< /Length ' + TE.encode(content).length + ' >>', content);
+        obj(pgN, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pw.toFixed(2) + ' ' +
+          ph.toFixed(2) + '] /Resources << /XObject << /Im0 ' + imgN +
+          ' 0 R >> /ProcSet [/PDF /ImageC] >> /Contents ' + cntN + ' 0 R >>');
+      });
+
+      const xrefPos = pos;
+      let xref = 'xref\n0 ' + (total + 1) + '\n0000000000 65535 f \n';
+      for (let i = 1; i <= total; i++) {
+        xref += String(off[i] || 0).padStart(10, '0') + ' 00000 n \n';
       }
+      put(xref);
+      put('trailer\n<< /Size ' + (total + 1) + ' /Root 1 0 R >>\nstartxref\n' +
+        xrefPos + '\n%%EOF\n');
+      return new Blob(parts, { type: 'application/pdf' });
     }
-    $('[data-a="go"]', el).onclick = go;
-    dEl.addEventListener('change', go);
-    go();
+
+    fileIn.onchange = () => {
+      files = Array.from(fileIn.files || []).filter(f => /^image\//.test(f.type));
+      runBtn.disabled = !files.length;
+      dlBtn.disabled = true;
+      cur = null;
+      msg.textContent = files.length ? '已选 ' + files.length + ' 张，点「生成 PDF」' : '没选到图片';
+    };
+
+    runBtn.onclick = async () => {
+      if (!files.length) return;
+      const q = Math.min(1, Math.max(0.5, (+qIn.value || 85) / 100));
+      runBtn.disabled = true; dlBtn.disabled = true; cur = null;
+      const items = [];
+      let fail = 0;
+      for (let i = 0; i < files.length; i++) {
+        msg.textContent = '转换中… ' + (i + 1) + ' / ' + files.length;
+        try {
+          const img = await readImg(files[i]);
+          const enc = await toJPEG(img, q);
+          items.push({ jpeg: await toBytes(enc.blob), w: enc.w, h: enc.h });
+        } catch (e) { fail++; }
+      }
+      if (!items.length) {
+        msg.textContent = '✗ 全部失败，检查图片格式';
+        runBtn.disabled = false;
+        return;
+      }
+      try {
+        const pdf = makePDF(items, sizeSel.value);
+        const d = new Date();
+        const stamp2 = d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate());
+        cur = { blob: pdf, name: '图片合集-' + stamp2 + '.pdf' };
+        dlBtn.disabled = false;
+        msg.textContent = '✓ ' + items.length + ' 页' + (fail ? '（' + fail + ' 张跳过）' : '') +
+          ' · ' + kb(pdf.size);
+      } catch (e) {
+        msg.textContent = '✗ 生成失败：' + e.message;
+      }
+      runBtn.disabled = false;
+    };
+
+    dlBtn.onclick = () => {
+      if (!cur) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(cur.blob);
+      a.download = cur.name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(a.href);
+      }, 1000);
+      toast('已保存 ' + cur.name);
+    };
+  }
+},
+
+/* ---------- 24. 长图拼接 ---------- */
+{
+  id: 'stitch', cat: '图片', name: '长图拼接',
+  desc: '多张截图纵向拼成一张长图，做流程说明、聊天记录汇总',
+  kw: '长图 拼接 合并 截图 竖拼 stitch 流程 记录 汇总',
+  html: `
+    <input data-k="file" type="file" accept="image/*" multiple>
+    <div class="row tight">
+      <label class="fld">宽度 <input data-k="w" type="number" value="1080" min="200" max="3000"></label>
+      <label class="fld">间距 <input data-k="gap" type="number" value="0" min="0" max="100"></label>
+      <label class="fld">底色 <input data-k="bg" type="color" value="#ffffff"></label>
+    </div>
+    <div class="row tight">
+      <button class="btn primary mini" data-a="run" disabled>拼接</button>
+      <button class="btn mini" data-a="dl" disabled>保存</button>
+      <span class="hint grow" data-k="msg">按选择顺序自上而下拼接</span>
+    </div>
+    <img data-k="prev" alt="" style="max-width:100%;border-radius:9px;display:none">`,
+  init(el) {
+    const fileIn = $('[data-k="file"]', el), wIn = $('[data-k="w"]', el),
+      gapIn = $('[data-k="gap"]', el), bgIn = $('[data-k="bg"]', el),
+      runBtn = $('[data-a="run"]', el), dlBtn = $('[data-a="dl"]', el),
+      msg = $('[data-k="msg"]', el), prev = $('[data-k="prev"]', el);
+    let files = [], cur = null;
+    const kb = n => n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+    const readImg = f => new Promise((ok, no) => {
+      const im = new Image(), u = URL.createObjectURL(f);
+      im.onload = () => { URL.revokeObjectURL(u); ok(im); };
+      im.onerror = () => { URL.revokeObjectURL(u); no(new Error(f.name + ' 读取失败')); };
+      im.src = u;
+    });
+
+    fileIn.onchange = () => {
+      files = Array.from(fileIn.files || []).filter(f => /^image\//.test(f.type));
+      runBtn.disabled = !files.length;
+      dlBtn.disabled = true;
+      cur = null;
+      prev.style.display = 'none';
+      msg.textContent = files.length ? '已选 ' + files.length + ' 张，点「拼接」' : '没选到图片';
+    };
+
+    runBtn.onclick = async () => {
+      if (!files.length) return;
+      const W = Math.max(200, Math.min(3000, Math.round(+wIn.value || 1080)));
+      const gap = Math.max(0, Math.min(100, Math.round(+gapIn.value || 0)));
+      runBtn.disabled = true; dlBtn.disabled = true; cur = null;
+      const imgs = [];
+      let fail = 0;
+      for (let i = 0; i < files.length; i++) {
+        msg.textContent = '读取中… ' + (i + 1) + ' / ' + files.length;
+        try { imgs.push(await readImg(files[i])); } catch (e) { fail++; }
+      }
+      if (!imgs.length) {
+        msg.textContent = '✗ 全部读取失败';
+        runBtn.disabled = false;
+        return;
+      }
+      const hs = imgs.map(im => Math.max(1, Math.round(im.height * W / im.width)));
+      const H = hs.reduce((a, b) => a + b, 0) + gap * (imgs.length - 1);
+      if (H > 32000) {
+        msg.textContent = '✗ 拼起来高 ' + H + 'px，超出浏览器上限 32000px，把宽度调小或分两批';
+        runBtn.disabled = false;
+        return;
+      }
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = bgIn.value || '#ffffff';
+      ctx.fillRect(0, 0, W, H);
+      let y = 0;
+      imgs.forEach((im, i) => {
+        ctx.drawImage(im, 0, y, W, hs[i]);
+        y += hs[i] + gap;
+      });
+      msg.textContent = '编码中…';
+      const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
+      if (!blob) {
+        msg.textContent = '✗ 导出失败，试试把宽度调小';
+        runBtn.disabled = false;
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      cur = { url, blob, name: '长图-' + W + 'x' + H + '.jpg' };
+      prev.src = url;
+      prev.style.display = 'block';
+      dlBtn.disabled = false;
+      msg.textContent = '✓ ' + imgs.length + ' 张 → ' + W + ' × ' + H +
+        ' · ' + kb(blob.size) + (fail ? '（' + fail + ' 张跳过）' : '');
+      runBtn.disabled = false;
+    };
+
+    dlBtn.onclick = () => {
+      if (!cur) return;
+      const a = document.createElement('a');
+      a.href = cur.url;
+      a.download = cur.name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { document.body.removeChild(a); }, 1000);
+      toast('已保存 ' + cur.name);
+    };
   }
 }
+
 ];
-
-/* ---------- 联网请求（联网区工具共用） ---------- */
-function getJSON(url, timeout) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeout || 9000);
-  return fetch(url, { signal: ctl.signal, cache: 'no-store' })
-    .then(r => {
-      if (!r.ok) throw new Error('接口返回 ' + r.status);
-      return r.json();
-    })
-    .then(d => { clearTimeout(timer); return d; })
-    .catch(e => {
-      clearTimeout(timer);
-      if (e.name === 'AbortError') throw new Error('请求超时');
-      if (/Failed to fetch|NetworkError|load failed/i.test(e.message)) throw new Error('网络不通');
-      throw e;
-    });
-}
 
 /* ============================================================
    渲染
    ============================================================ */
 const grid = $('#grid'), catsEl = $('#cats'), searchEl = $('#search');
-let activeCat = '全部', query = '', region = 'local';
+let activeCat = '全部', query = '';
+
+/* 面向任务重排分类：客户和普通人先看到能用的东西 */
+const CAT_ORDER = ['图片', '文字', '计算', '效率', '进阶'];
+const CAT_MAP = {
+  img: '图片', picker: '图片', watermark: '图片', topdf: '图片', stitch: '图片',
+  wordcount: '文字', typeset: '文字', diff: '文字', rmb: '文字',
+  loan: '计算', pct: '计算', datediff: '计算', unit: '计算',
+  uuid: '效率', pw: '效率', ts: '效率', shuffle: '效率',
+  json: '进阶', regex: '进阶', base64: '进阶', url: '进阶',
+  case: '进阶', lines: '进阶', color: '进阶'
+};
+TOOLS.forEach(t => { if (CAT_MAP[t.id]) t.cat = CAT_MAP[t.id]; });
+TOOLS.sort((a, b) => CAT_ORDER.indexOf(a.cat) - CAT_ORDER.indexOf(b.cat));
 
 (function render() {
   grid.innerHTML = TOOLS.map(t => {
     const kw = (t.name + ' ' + t.desc + ' ' + t.cat + ' ' + (t.kw || '')).toLowerCase();
-    return '<section class="card" data-cat="' + t.cat + '" data-region="' + (t.region || 'local') +
+    return '<section class="card" data-cat="' + t.cat +
       '" data-kw="' + kw.replace(/"/g, '&quot;') + '">' +
       '<div class="card-hd"><h2>' + t.name + '</h2><span class="tag">' + t.cat + '</span></div>' +
       '<p class="desc">' + t.desc + '</p>' +
@@ -1762,19 +1860,8 @@ let activeCat = '全部', query = '', region = 'local';
   TOOLS.forEach((t, i) => { try { t.init(cards[i]); } catch (e) { console.error(t.id, e); } });
 })();
 
-function buildTabs() {
-  const counts = { local: 0, net: 0 };
-  TOOLS.forEach(t => { counts[t.region || 'local']++; });
-  const defs = [['local', '离线工具'], ['net', '联网工具']];
-  $('#tabs').innerHTML = defs.map(d =>
-    '<button class="tab' + (d[0] === region ? ' on' : '') + '" data-region="' + d[0] + '">' +
-    '<b>' + d[1] + '</b><span>' + counts[d[0]] + '</span></button>'
-  ).join('');
-}
-
 function buildCats() {
-  const pool = TOOLS.filter(t => (t.region || 'local') === region);
-  const cs = ['全部'].concat(Array.from(new Set(pool.map(t => t.cat))));
+  const cs = ['全部'].concat(CAT_ORDER.filter(c => TOOLS.some(t => t.cat === c)));
   if (cs.indexOf(activeCat) < 0) activeCat = '全部';
   catsEl.innerHTML = cs.map(c =>
     '<button class="chip' + (c === activeCat ? ' on' : '') + '" data-cat="' + c + '">' + c + '</button>'
@@ -1783,10 +1870,9 @@ function buildCats() {
 function filter() {
   let n = 0;
   $$('.card', grid).forEach(c => {
-    const okReg = (c.dataset.region || 'local') === region;
     const okCat = activeCat === '全部' || c.dataset.cat === activeCat;
     const okQ = !query || c.dataset.kw.indexOf(query) > -1;
-    const show = okReg && okCat && okQ;
+    const show = okCat && okQ;
     c.style.display = show ? '' : 'none';
     if (show) n++;
   });
@@ -1798,29 +1884,13 @@ function filter() {
       d.style.cssText = 'grid-column:1/-1;text-align:center;padding:60px 0;color:var(--muted);font-size:13px';
       grid.appendChild(d);
     }
-    $('#empty').textContent = region === 'net'
-      ? '联网区没有匹配的工具。这批工具需要联网，断网时只能查看界面'
-      : '没找到匹配的工具，换个关键词试试';
+    $('#empty').textContent = '没找到匹配的工具，换个关键词试试';
   } else if (empty) empty.remove();
-  $('#count').textContent = region === 'net'
-    ? '联网工具 · 数据来自公开接口，结果仅供参考'
-    : '共 ' + TOOLS.filter(t => (t.region || 'local') === 'local').length +
-      ' 个离线工具 · 所有计算只在本机完成，不上传任何数据';
+  $('#count').textContent = '共 ' + TOOLS.length +
+    ' 个工具 · 全部在你的浏览器里本地完成，文件不上传、不保存';
 }
-buildTabs();
 buildCats();
 filter();
-$('#tabs').addEventListener('click', e => {
-  const b = e.target.closest('.tab');
-  if (!b) return;
-  region = b.dataset.region;
-  activeCat = '全部';
-  buildTabs();
-  buildCats();
-  filter();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-});
-
 catsEl.addEventListener('click', e => {
   const b = e.target.closest('.chip');
   if (!b) return;

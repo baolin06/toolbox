@@ -3,6 +3,7 @@
    Seed / baseline：绿色系（M3 官方 baseline color scheme）
    ============================================================ */
 :root{
+  color-scheme:light;
   /* primary */
   --md-primary:#386a20;
   --md-on-primary:#ffffff;
@@ -57,6 +58,7 @@
 }
 
 :root[data-theme="dark"]{
+  color-scheme:dark;
   --md-primary:#9cd67d;
   --md-on-primary:#0a3900;
   --md-primary-container:#235000;
@@ -90,6 +92,7 @@
 
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
+    color-scheme:dark;
     --md-primary:#9cd67d;
     --md-on-primary:#0a3900;
     --md-primary-container:#235000;
@@ -280,7 +283,7 @@ button{border:none;background:none;padding:0}
   display:grid; gap:12px;
   grid-template-columns:repeat(auto-fill, minmax(346px, 1fr));
   padding:8px max(16px, calc((100vw - 1200px)/2)) 0;
-  align-items:start;
+  align-items:stretch;
 }
 .card{
   background:var(--md-surface-container);
@@ -408,14 +411,41 @@ label{
   font-size:12.5px;
 }
 .btn:disabled{
-  opacity:.38; cursor:not-allowed;
-  background:transparent; box-shadow:none;
+  cursor:not-allowed; box-shadow:none;
+  background:transparent;
+  border-color:color-mix(in srgb, var(--md-on-surface) 12%, transparent);
+  color:color-mix(in srgb, var(--md-on-surface) 38%, transparent);
+}
+.btn.primary:disabled{
+  background:color-mix(in srgb, var(--md-on-surface) 12%, transparent);
+  border-color:transparent;
+  color:color-mix(in srgb, var(--md-on-surface) 38%, transparent);
 }
 
 .row{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
 .row.tight{gap:6px}
 .grow{flex:1; min-width:0}
 .col{display:flex; flex-direction:column; gap:8px}
+
+/* 带可见小标签的窄字段：字号 / 间距 / 颜色 这类 2~4 字说明 */
+label.fld{
+  display:inline-flex; align-items:center; gap:6px;
+  font-size:11.5px; letter-spacing:.2px; line-height:1.2;
+  color:var(--md-on-surface-variant); white-space:nowrap; cursor:pointer;
+}
+label.fld > input[type=number]{
+  width:60px; padding:7px 4px;
+  text-align:center; font-size:13px;
+  border-radius:8px; border-bottom:none;
+  background:var(--md-surface-container-highest);
+}
+label.fld > input[type=number]:focus{
+  background:color-mix(in srgb, var(--md-primary) 12%, var(--md-surface-container-highest));
+}
+label.fld > input[type=color]{
+  width:34px; height:34px; padding:2px;
+  border-radius:9px; border-bottom:none;
+}
 
 /* ============================================================
    Output blocks
